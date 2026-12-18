@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weekly Golf Crew</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f3f4f6; }
+  .container { max-width: 32rem; margin: 0 auto; background: white; min-height: 100vh; }
+  header { background: #15803d; color: white; padding: 1rem; }
+  header h1 { margin: 0; font-size: 1.25rem; }
+  #status { font-size: 0.875rem; margin-top: 0.25rem; }
+  .tabs { display: flex; border-bottom: 1px solid #e5e7eb; }
+  .tabs button { flex: 1; padding: 0.75rem; background: none; border: none; font-size: 0.8rem; cursor: pointer; }
+  .tabs button.active { color: #15803d; border-bottom: 2px solid #15803d; font-weight: 600; }
+  .content { padding: 1rem; }
+  .hidden { display: none; }
+  input, button { font-family: inherit; font-size: 1rem; }
+  input { width: 100%; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 6px; margin-bottom: 0.5rem; }
+  button.btn { background: #15803d; color: white; border: none; padding: 0.6rem 1rem; border-radius: 6px; cursor: pointer; width: 100%; }
+  .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.75rem; margin-bottom: 0.5rem; }
+  .yes { background: #10b981; color: white; border: none; padding: 0.3rem 0.8rem; border-radius: 4px; }
+  .no { background: #ef4444; color: white; border: none; padding: 0.3rem 0.8rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>⛳ Weekly Golf Crew</h1>
+    <div id="status">Ready</div>
+  </header>
+  <div class="tabs">
+    <button class="active" onclick="show('schedule')" id="t-schedule">Schedule</button>
+    <button onclick="show('rsvp')" id="t-rsvp">RSVP</button>
+    <button onclick="show('admin')" id="t-admin">Admin</button>
+  </div>
+  <div id="c-schedule" class="content"><div id="weeks-list">Loading...</div></div>
+  <div id="c-rsvp" class="content hidden"></div>
+  <div id="c-admin" class="content hidden">
+    <h3>Add Week</h3>
+    <input id="w-date" type="date">
+    <input id="w-course" placeholder="Course name">
+    <input id="w-tees" placeholder="Tees">
+    <input id="w-times" placeholder="Tee times (e.g. 8:00, 8:10)">
+    <button class="btn" onclick="addWeek()">Save Week</button>
+    <hr>
+    <h3>Add Player</h3>
+    <input id="p-name" placeholder="Player name">
+    <input id="p-index" type="number" step="0.1" placeholder="Handicap Index">
+    <button class="btn" onclick="addPlayer()">Add Player</button>
+  </div>
+</div>
+
+<script>
+const URL = 'https://yzdroxonjxkdmmrftedk.supabase.co/rest/v1';
+const KEY = 'sb_publishable_oxhPBbHMYDlRhvewWhEiJQ_fDNybEe-';
+const headers = {
+  'apikey': KEY,
+  'Authorization': 'Bearer ' + KEY,
+  'Content-Type': 'application/json',
+  'Prefer': 'return=representation'
+};
+
+let weeks = [];
+let players = [];
+let currentWeek = null;
+
+async function api(path, options = {}) {
+  const res = await fetch(URL + path, { headers, ...options });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function load() {
+  try {
+    players = await api('/players?select=*&order=name');
+    weeks = await api('/weeks?select=*&order=date');
+    document.getElementById('status').textContent = 'Live';
+    renderSchedule();
+  } catch (e) {
+    document.getElementById('status').textContent = 'Error loading data';
+    console.error(e);
+  }
+}
+
+function show(tab) {
+  document.querySelectorAll('.content').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('.tabs button').forEach(el => el.classList.remove('active'));
+  document.getElementById('c-' + tab).classList.remove('hidden');
+  document.getElementById('t-' + tab).classList.add('active');
+  if (tab === 'rsvp' && currentWeek) renderRsvp();
+}
+
+function renderSchedule() {
+  const el = document.getElementById('weeks-list');
+  if (!weeks.length) {
+    el.innerHTML = '<p>No weeks yet. Go to Admin to add one.</p>';
+    return;
+  }
+  el.innerHTML = weeks.map(w => `
+    <div class="card" onclick="selectWeek(${w.id})" style="cursor:pointer">
+      <strong>${w.date}</strong> · ${w.course || 'TBD'}
+    </div>
+  `).join('');
+}
+
+function selectWeek(id) {
+  currentWeek = weeks.find(w => w.id === id);
+  show('rsvp');
+}
+
+async function renderRsvp() {
+  if (!currentWeek) return;
+  const rsvps = await api('/rsvps?week_id=eq.' + currentWeek.id);
+  document.getElementById('c-rsvp').innerHTML = `
+    <div class="card"><strong>${currentWeek.course || 'Week'}</strong><br>${currentWeek.date}</div>
+    ${players.map(p => {
+      const r = rsvps.find(x => x.player_id === p.id);
+      const st = r ? r.status : '';
+      return `<div class="card" style="display:flex;justify-content:space-between;align-items:center">
+        <div>${p.name}</div>
+        <div>
+          <button class="${st==='yes'?'yes':''}" onclick="setRsvp(${p.id},'yes')">Yes</button>
+          <button class="${st==='no'?'no':''}" onclick="setRsvp(${p.id},'no')">No</button>
+        </div>
+      </div>`;
+    }).join('')}
+  `;
+}
+
+async function setRsvp(playerId, status) {
+  await api('/rsvps', {
+    method: 'POST',
+    body: JSON.stringify({ week_id: currentWeek.id, player_id: playerId, status }),
+    headers: { ...headers, 'Prefer': 'resolution=merge-duplicates' }
+  });
+  renderRsvp();
+}
+
+async function addWeek() {
+  const date = document.getElementById('w-date').value;
+  if (!date) return alert('Date required');
+  await api('/weeks', {
+    method: 'POST',
+    body: JSON.stringify({
+      date,
+      course: document.getElementById('w-course').value,
+      tees: document.getElementById('w-tees').value,
+      tee_times: document.getElementById('w-times').value.split(',').map(t => t.trim()).filter(Boolean)
+    })
+  });
+  alert('Week added');
+  load();
+}
+
+async function addPlayer() {
+  const name = document.getElementById('p-name').value;
+  if (!name) return alert('Name required');
+  await api('/players', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      handicap_index: parseFloat(document.getElementById('p-index').value) || null
+    })
+  });
+  alert('Player added');
+  load();
+}
+
+load();
+</script>
+</body>
+</html>
